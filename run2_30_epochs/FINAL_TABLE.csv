@@ -1,0 +1,8 @@
+Step,Trained on,Scored,Accuracy,Macro-F1,What happened
+0,"Scans, cheating split",per slice,76.8%,0.75,"Scores 77% because the same people's slices are in training and test. The same model with a fair split scores 63%, so about 14% of the accuracy came from recognising people. With random diagnoses it still scores 72% (guessing gives about 60%): it is recognising people, not disease. Warning: it fits only 81% of its own training slices, so it is under-trained and cannot memorise; raise CNN_EPOCHS before trusting the scan steps."
+1,Scans only,per patient,62.5%,0.44,Honest starting point. Always guessing the commonest stage gives F1 0.25.
+2,Scans + background,per patient,61.5%,0.42,"About the same as scans only (-0.02 F1, within the fold-to-fold wobble). The gate took about 71% of the decision from the scan."
+3,Scans + brain size,per patient,62.0%,0.44,"About the same as scans only (+0.00 F1, within the fold-to-fold wobble). The gate took about 76% of the decision from the scan. Brain size is measured from the same MRI, so some overlap with the scan is expected."
+4,Scans + memory test,per patient,65.0%,0.48,"About the same as scans only (+0.04 F1, within the fold-to-fold wobble). The gate took about 66% of the decision from the scan. The memory test is close to the diagnosis itself, so read this as an upper limit, not a fair gain."
+5,Scans + all three,per patient,63.5%,0.45,"About the same as scans only (+0.01 F1, within the fold-to-fold wobble); about the same as scans + memory test (-0.03 F1, within the fold-to-fold wobble)."
+6,"All three, no scans",per patient,74.5%,0.69,Without the scans F1 is 0.24 higher: on this data the scan part adds noise rather than information.

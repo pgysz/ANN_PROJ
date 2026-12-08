@@ -1,0 +1,8 @@
+Step,Trained on,Scored,Accuracy,Macro-F1,What happened
+0,"Scans, cheating split",per slice,64.5%,0.61,"Scores 64%; the same model with a fair split scores 62%, so on this run the cheating split did not inflate the score much. With random diagnoses it scores 49%, close to guessing (60%)."
+1,Scans only,per patient,63.0%,0.52,Honest starting point. Always guessing the commonest stage gives F1 0.25.
+2,Scans + background,per patient,65.0%,0.54,"About the same as scans only (+0.02 F1, within the fold-to-fold wobble). The gate took about 57% of the decision from the scan."
+3,Scans + brain size,per patient,62.5%,0.55,"About the same as scans only (+0.03 F1, within the fold-to-fold wobble). The gate took about 62% of the decision from the scan. Brain size is measured from the same MRI, so some overlap with the scan is expected."
+4,Scans + memory test,per patient,69.5%,0.60,"About the same as scans only (+0.07 F1, within the fold-to-fold wobble). The gate took about 54% of the decision from the scan. The memory test is close to the diagnosis itself, so read this as an upper limit, not a fair gain."
+5,Scans + all three,per patient,65.5%,0.55,"About the same as scans only (+0.02 F1, within the fold-to-fold wobble); about the same as scans + memory test (-0.05 F1, within the fold-to-fold wobble)."
+6,"All three, no scans",per patient,74.5%,0.69,"Removing the scans changes little: on this data the records carry most of the information. (Scans + all three vs this: -0.14 F1, within the fold-to-fold wobble)"

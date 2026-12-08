@@ -1,0 +1,5 @@
+labels,split,test_patients_also_in_train,train_slice_accuracy,slice_accuracy,slice_macro_f1
+real labels,Naive slice split,200,0.811,0.768,0.751
+real labels,Patient split,0,0.875,0.627,0.538
+shuffled labels,Naive slice split,200,0.736,0.717,0.725
+shuffled labels,Patient split,0,0.766,0.427,0.384

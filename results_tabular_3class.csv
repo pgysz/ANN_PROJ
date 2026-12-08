@@ -1,0 +1,14 @@
+features,model,accuracy,balanced_acc,macro_f1,auc,acc_sd,f1_sd
+(none),Majority class,0.574,0.333,0.243,0.5,0.0,0.0
+Background,Logistic regression,0.45,0.414,0.384,0.617,0.048,0.054
+Background,Random forest,0.374,0.361,0.331,0.55,0.059,0.051
+Background,Gradient boosting,0.395,0.38,0.351,0.564,0.078,0.065
+Brain size,Logistic regression,0.565,0.549,0.497,0.748,0.063,0.061
+Brain size,Random forest,0.564,0.549,0.51,0.728,0.051,0.059
+Brain size,Gradient boosting,0.546,0.525,0.491,0.714,0.054,0.067
+Memory test (label proxy),Logistic regression,0.734,0.695,0.663,0.842,0.039,0.045
+Memory test (label proxy),Random forest,0.691,0.662,0.633,0.819,0.04,0.051
+Memory test (label proxy),Gradient boosting,0.691,0.664,0.635,0.824,0.042,0.052
+All three,Logistic regression,0.698,0.65,0.629,0.853,0.044,0.058
+All three,Random forest,0.679,0.623,0.602,0.841,0.047,0.067
+All three,Gradient boosting,0.708,0.635,0.628,0.84,0.046,0.059

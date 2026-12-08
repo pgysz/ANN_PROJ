@@ -1,0 +1,3 @@
+,median_PBAR,mean_PBAR,share_of_slices_with_PBAR_above_1
+Naive slice split CNN,1.246,1.81,0.607
+Patient split CNN,1.189,1.46,0.592

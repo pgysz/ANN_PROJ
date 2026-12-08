@@ -1,0 +1,26 @@
+step,fold,scan_share
+4-Block CNN · Scans + all three (gated),0,0.46076077222824097
+ResNet-18 · Scans + background,0,0.5618664026260376
+ResNet-18 · Scans + brain size,0,0.5244393348693848
+ResNet-18 · Scans + memory test,0,0.4747123122215271
+ResNet-18 · Scans + all three (gated),0,0.4196937084197998
+4-Block CNN · Scans + all three (gated),1,0.3882802724838257
+ResNet-18 · Scans + background,1,0.6325670480728149
+ResNet-18 · Scans + brain size,1,0.5850459933280945
+ResNet-18 · Scans + memory test,1,0.47322535514831543
+ResNet-18 · Scans + all three (gated),1,0.42133110761642456
+4-Block CNN · Scans + all three (gated),2,0.3964039087295532
+ResNet-18 · Scans + background,2,0.6223321557044983
+ResNet-18 · Scans + brain size,2,0.607382595539093
+ResNet-18 · Scans + memory test,2,0.5382751822471619
+ResNet-18 · Scans + all three (gated),2,0.45546454191207886
+4-Block CNN · Scans + all three (gated),3,0.3719266355037689
+ResNet-18 · Scans + background,3,0.6018698215484619
+ResNet-18 · Scans + brain size,3,0.571662425994873
+ResNet-18 · Scans + memory test,3,0.4793708920478821
+ResNet-18 · Scans + all three (gated),3,0.43451759219169617
+4-Block CNN · Scans + all three (gated),4,0.4026471972465515
+ResNet-18 · Scans + background,4,0.5521423816680908
+ResNet-18 · Scans + brain size,4,0.5493210554122925
+ResNet-18 · Scans + memory test,4,0.4602147340774536
+ResNet-18 · Scans + all three (gated),4,0.40535473823547363

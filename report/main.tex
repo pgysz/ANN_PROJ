@@ -1,0 +1,433 @@
+\documentclass[lettersize,journal]{IEEEtran}
+
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{cite}
+\usepackage{microtype}
+\usepackage[caption=false,font=normalsize,labelfont=sf,textfont=sf]{subfig}
+\usepackage{algorithm}
+\usepackage{algorithmic}
+\usepackage[hidelinks]{hyperref}
+
+\hyphenation{Alz-hei-mer neuro-imaging multi-modal}
+
+\begin{document}
+
+\title{Auditing Data Leakage, Spatial Attention, and Multimodal Fusion in Alzheimer's Staging: Do Clinical Records Outperform Structural MRI?}
+
+\author{Talal~Ahmed~Shaikh,
+        Ali~Mahmoodi,
+        and~Aleena~Abbasi%
+\thanks{Group 31, CS/CE 351/363 Artificial Intelligence, Department of Computer Science, Habib University, Karachi, Pakistan (December 2026).}}
+
+\markboth{CS/CE 351/363 ARTIFICIAL INTELLIGENCE --- GROUP 31, DECEMBER 2026}%
+{Shaikh \MakeLowercase{\textit{et al.}}: Auditing Data Leakage, Spatial Attention, and Multimodal Fusion in Alzheimer's Staging}
+
+\maketitle
+
+\begin{abstract}
+Deep learning studies on structural brain magnetic resonance imaging (MRI) routinely report $>94\%$ accuracy for Alzheimer's disease classification, yet slice-level splitting inflates scores by placing slices from the same patient in both training and test sets. Under fair patient-level evaluation, the marginal value of MRI scans over routine clinical records also remains unclear. We conduct a leakage-free audit across two public cohorts: cross-sectional OASIS-1 ($N=235$ clinically assessed subjects) and longitudinal OASIS-2 ($N=150$ subjects, $373$ sessions), evaluated separately with 5-fold \texttt{StratifiedGroupKFold} for three-class Clinical Dementia Rating (CDR) staging (0, 0.5, 1+). On OASIS-1 slices, naive slice splitting raises convolutional neural network (CNN) accuracy by 16.9 percentage points ($79.1\%$ vs.\ $62.2\%$) and still reaches $74.9\%$ when diagnoses are randomly shuffled. In Phase I, cross-fitted fusion revealed a $-0.21$ macro-F1 ``fusion drag,'' where multimodal models trailed clinical records alone ($0.48$ vs.\ $0.69$). In Phase II, we introduce 2.5D slice stacks, joint Attention Multiple Instance Learning (MIL), class-weighted loss, per-bag augmentations, a 16-d bottleneck gate, and out-of-fold late probability stacking to compare a fixed 4-Block CNN against pre-trained ResNet-18. These upgrades remove fusion drag (narrowing the gap to $-0.04$ on OASIS-1 and $+0.01$ on OASIS-2) and lift skull-stripped OASIS-1 Grad-CAM Parenchyma-to-Border Activation Ratios (PBAR) to medians of $2.586$ (CNN) and $1.756$ (ResNet-18). Still, ResNet-18 offers no clear F1 advantage over the 4-Block CNN, and clinical records alone ($0.656$ on OASIS-1; $0.555$ on OASIS-2) remain competitive with every multimodal model.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Alzheimer's disease, Clinical Dementia Rating (CDR), data leakage, Grad-CAM, multimodal fusion, Multiple Instance Learning, OASIS, ResNet-18.
+\end{IEEEkeywords}
+
+\section{Introduction}
+\IEEEPARstart{A}{lzheimer's} disease staging on the Clinical Dementia Rating (CDR) scale~\cite{morris1993cdr} distinguishes cognitively normal adults ($\text{CDR}=0$) from very mild ($\text{CDR}=0.5$) and mild-to-moderate ($\text{CDR}\ge 1$) dementia. Collecting structural T1-weighted MRI scans is expensive and slow compared with recording basic demographics, volumetric summary measures, or brief cognitive tests such as the Mini-Mental State Examination (MMSE)~\cite{folstein1975mmse}. Despite this cost gap, automated MRI studies frequently report $94\%$--$99\%$ accuracy on public cohorts like the Open Access Series of Imaging Studies (OASIS)~\cite{marcus2007oasis,marcus2010oasis2}. Wen \textit{et al.}~\cite{wen2020cnnad} showed that more than half of surveyed neuroimaging CNN papers suffer from data leakage, often by splitting 2D slices randomly across train and test sets so networks learn individual patient anatomy rather than disease.
+
+This paper addresses four empirical questions across a two-phase experimental progression:\footnote{For reproducibility, our archival experiment directories correspond to Phase I (\texttt{run1\_8\_epochs}, \texttt{run2\_30\_epochs}, \texttt{run3\_final}) and Phase II (\texttt{run4\_oasis1}, \texttt{run4\_oasis2}).}
+\begin{enumerate}
+    \item \emph{How much does slice-level leakage inflate MRI CNN accuracy?} We compare naive slice splitting against strict patient splitting using both real and randomly shuffled diagnoses.
+    \item \emph{Do 2.5D inputs, joint Attention MIL~\cite{ilse2018mil}, class-weighted loss, and per-bag augmentations improve a from-scratch 4-Block CNN?} We compare our Phase I slice baseline against the upgraded Phase II pipeline.
+    \item \emph{Does pre-trained ImageNet ResNet-18~\cite{he2016resnet} outperform the fixed 4-Block CNN in classification or anatomical localization?} We evaluate both models on identical folds using raw-hook Grad-CAM~\cite{selvaraju2017gradcam} and our Parenchyma-to-Border Activation Ratio (PBAR) across skull-stripped OASIS-1 and raw-head OASIS-2.
+    \item \emph{Do clinical records outperform structural MRI, and can bottleneck gating or out-of-fold late stacking cure ``fusion drag''?} We test each clinical feature group alongside MRI and compare against records-only baselines (Step 6).
+\end{enumerate}
+
+Our work makes three practical contributions. We provide a leakage-audited evaluation on full OASIS-1 ($235$ subjects) and longitudinal OASIS-2 ($150$ subjects / $373$ sessions) without merging cohorts. We diagnose and fix fusion over-trust using cross-fitting, a $16$-d bottleneck gate, and log-probability stacking. We also show through Grad-CAM auditing that skull-stripping affects internal brain focus far more than backbone depth.
+
+\section{Datasets, Confounds, and Preprocessing}
+
+\subsection{Cohort Selection and Confound Audit}
+We evaluate two public releases from the OASIS repository and keep them strictly separate during preprocessing, cross-validation, and reporting.
+
+\subsubsection{OASIS-1 Cross-Sectional Cohort}
+The raw clinical table (\texttt{oasis\_cross-sectional.csv}) from OASIS-1~\cite{marcus2007oasis} lists $436$ MRI sessions across $416$ unique subjects ($416$ initial \texttt{MR1} visits and $20$ repeat \texttt{MR2} visits, all right-handed, aged $18$--$96$ years). As shown in Fig.~\ref{fig:data_audit}(a), $201$ younger adults (mostly aged $18$--$60$) lack any CDR or MMSE assessment (\texttt{NaN}), while clinically assessed subjects cluster above age $60$. Labeling unassessed young adults as healthy controls creates a severe age confound where a model simply detects age. We drop all $201$ unassessed entries and $20$ \texttt{MR2} repeats, keeping strictly the \textbf{$235$ clinically assessed \texttt{MR1} subjects}: $135$ Non-demented ($\text{CDR}=0.0$, $57.4\%$), $70$ Very mild ($\text{CDR}=0.5$, $29.8\%$), and $30$ Mild+ ($28$ with $\text{CDR}=1.0$ and $2$ with $\text{CDR}=2.0$, $12.8\%$). Socio-economic status (\texttt{SES}) is missing in $19$ of these $235$ rows ($216$ non-null) and is median-imputed inside each training fold.
+
+\begin{figure*}[!t]
+\centering
+\subfloat[Age distribution separating unassessed young subjects from assessed patients.]{\includegraphics[width=0.51\textwidth]{figures/fig_age_confound.png}%
+\label{fig:age_confound}}
+\hfil
+\subfloat[Pairwise correlation matrix across clinical fields ($N=235$).]{\includegraphics[width=0.45\textwidth]{figures/fig_overlap.png}%
+\label{fig:overlap}}
+\caption{OASIS-1 cohort audit from our tabular baseline analysis. (a) Unassessed subjects ($N=201$) cluster at younger ages, creating a spurious age confound if treated as healthy controls. (b) Strong collinearity between \texttt{eTIV} and \texttt{ASF} ($r=-0.99$), \texttt{Age} and \texttt{nWBV} ($r=-0.72$), and \texttt{Educ} and \texttt{SES} ($r=-0.74$) motivates our three non-redundant clinical feature groups.}
+\label{fig:data_audit}
+\end{figure*}
+
+\subsubsection{OASIS-2 Longitudinal Cohort}
+The longitudinal OASIS-2 release (\texttt{oasis\_longitudinal.csv})~\cite{marcus2010oasis2} contains \textbf{$150$ older adults across $373$ sessions} ($206$ Non-demented, $123$ Very mild, $44$ Mild+ across all visits). Evaluated strictly at each subject's first visit ($N=150$), the class counts are $85$ Non-demented ($56.7\%$), $52$ Very mild ($34.7\%$), and $13$ Mild+ ($8.7\%$). Having only $13$ Mild+ subjects at baseline leaves just $2$--$3$ Mild+ evaluation cases per test fold, which increases fold-to-fold variance in Mild+ sensitivity and macro-AUC.
+
+\subsection{Non-Redundant Clinical Feature Groups}
+Correlation analysis across the $235$ assessed OASIS-1 patients (Fig.~\ref{fig:data_audit}(b)) reveals near-exact redundancy between estimated total intracranial volume (\texttt{eTIV}) and atlas scaling factor (\texttt{ASF}, $r=-0.99$), strong coupling between \texttt{Age} and normalized whole-brain volume (\texttt{nWBV}, $r=-0.72$), and correlation between education (\texttt{Educ}) and \texttt{SES} ($r=-0.74$). To avoid feeding redundant proxies, we partition clinical records into three non-overlapping groups:
+\begin{itemize}
+    \item \textbf{Background:} biological sex (\texttt{M/F}), \texttt{Educ}, and \texttt{SES}.
+    \item \textbf{Brain size:} \texttt{nWBV} and \texttt{eTIV} (whole-brain morphometry).
+    \item \textbf{Memory test (label proxy):} \texttt{MMSE} ($r=0.47$ with \texttt{nWBV}). Because MMSE items overlap directly with the cognitive domains scored in CDR, models using MMSE are treated as an \emph{upper bound} rather than an independent biomarker.
+\end{itemize}
+
+\subsection{Volumetric Preprocessing and Cohort Isolation}
+In Phase I, MRI inputs were $128\times 128$ 2D JPEG slices from the Kaggle OASIS mirror ($200$ assessed subjects after matching). In Phase II, our volumetric preprocessing pipeline streams raw archives directly from WUSTL into canonical RAS+ compressed \texttt{.npz} caches:
+\begin{itemize}
+    \item \textbf{OASIS-1:} Pre-aligned, skull-stripped \texttt{T88\_111} volumes for all $235$ assessed \texttt{MR1} subjects. We locate the foreground brain extent along the axial axis, extract the central $K=24$ axial slices, compute one shared square bounding box across the entire 24-slice slab (padded by $4$ voxels) so adjacent slices stay aligned, normalize intensities ($0.5$--$99.5$ percentiles inside the brain mask), and resize to $224\times 224$ \texttt{uint8}.
+    \item \textbf{OASIS-2:} Native-space raw T1-weighted scans (selecting \texttt{mpr-1} or the lowest available acquisition index). Volumes are resampled to $1\text{ mm}$ isotropic voxels, smoothed ($\sigma=1$), and masked using Otsu thresholding, binary closing, largest connected-component filtering, and per-slice hole filling. Because raw volumes include variable neck coverage, we detect the superior cranial vertex and center the $24$-slice slab $65\text{ mm}$ below the superior cranial vertex before applying the same single-slab crop and $224\times 224$ resizing.
+\end{itemize}
+
+Quality control grids (Fig.~\ref{fig:qc}) verify that OASIS-1 slabs contain skull-stripped ventricular tissue while OASIS-2 slabs capture native-space ventricles inside an intact skull and scalp. We never merge OASIS-1 and OASIS-2 into a single split because OASIS warns of possible hidden cross-release subject overlap, and mixing skull-stripped atlas volumes with raw native-space heads introduces an obvious domain shortcut.
+
+\begin{figure*}[!t]
+\centering
+\subfloat[OASIS-1 QC (skull-stripped \texttt{T88\_111}).]{\includegraphics[width=0.36\textwidth]{figures/qc_oasis1.png}%
+\label{fig:qc1}}
+\hfil
+\subfloat[OASIS-2 QC (raw T1w, $65\text{ mm}$ below vertex).]{\includegraphics[width=0.36\textwidth]{figures/qc_oasis2.png}%
+\label{fig:qc2}}
+\caption{Visual quality control grids from our volumetric preprocessing pipeline showing slice positions $0$, $12$, and $23$ for four randomly sampled sessions per cohort. OASIS-1 provides skull-stripped atlas-aligned tissue, whereas OASIS-2 retains native skull and scalp borders.}
+\label{fig:qc}
+\end{figure*}
+
+\section{Methodology and Architectural Progression}
+
+\subsection{Leakage-Free Cross-Validation Protocol}
+All patient-level evaluations in Phase II use one clean $5$-fold \texttt{StratifiedGroupKFold} split grouped by subject identifier ($N=235$ for OASIS-1; $N=150$ for OASIS-2). For longitudinal OASIS-2, training folds include all follow-up visits of training subjects ($298$--$300$ sessions per fold) to enlarge the training set, while test folds evaluate strictly on one visit per unseen subject (the baseline first visit). Median imputers (\texttt{SES}), feature scalers, scan embedding standardizers, and fusion heads are fit exclusively on training-fold rows.
+
+\subsection{Phase I Failure Diagnosis}
+In Phase I, we trained a 4-block slice CNN (\texttt{16-32-64-128} channels) on $128\times 128$ Kaggle JPEGs across $200$ assessed subjects across three iterative runs:
+\begin{itemize}
+    \item \textbf{Interim Run 1 (8 epochs):} The CNN was under-trained and could not even memorize the naive slice split ($64.5\%$ vs.\ $61.9\%$ fair split).
+    \item \textbf{Interim Run 2 (30 epochs):} Longer training exposed severe slice-leakage memorization ($76.8\%$ naive vs.\ $62.7\%$ fair; $71.7\%$ on shuffled labels). However, training the fusion gate on patients already memorized by the CNN caused the gate to assign $66\%$--$76\%$ weight to over-confident scan embeddings, hurting test generalization.
+    \item \textbf{Interim Run 3 (cross-fitted baseline):} Adding 2-fold cross-fitting inside each training fold fixed gate over-trust on seen patients, but uncovered a $-0.21$ macro-F1 ``fusion drag'': combining scans with all clinical groups reached only $0.48$ macro-F1 compared to $0.69$ for clinical records alone (Step 6).
+\end{itemize}
+
+\subsection{Phase II Architecture and Mathematical Formulation}
+To test whether Phase I scan weakness and fusion drag came from 2D single-slice noise, hard slice-level training labels, or high-dimensional ($64$-d) fusion overfitting, Phase II introduces five targeted fixes:
+
+\begin{enumerate}
+    \item \textbf{2.5D Slice Input:} Each axial position $z \in \{0,\dots,23\}$ is stacked with its neighbors $[z-1, z, z+1]$ (clamped at slab boundaries) to form a 3-channel $224\times 224$ input.
+    \item \textbf{Joint Attention MIL Fine-Tuning:} Instead of training on noisy slice-level hard labels, each session $i$ is modeled as a bag of $K$ 2.5D slices ($K_{\text{train}}=12$ random sorted slices per epoch; $K=24$ at inference). A vision backbone maps slice $k$ to feature vector $\mathbf{f}_{i,k}$, projected via Dropout($0.2$)$\to$Linear$\to$ReLU to $\mathbf{h}_{i,k} \in \mathbb{R}^{128}$. Following Ilse \textit{et al.}~\cite{ilse2018mil}, gated attention pooling computes normalized weights $a_{i,k}$ and bag vector $\mathbf{z}_i$:
+    \begin{equation}
+    \begin{aligned}
+        a_{i,k} &= \frac{\exp\big(\mathbf{w}^\top \tanh(\mathbf{V}\mathbf{h}_{i,k})\big)}{\sum_{j=1}^{K} \exp\big(\mathbf{w}^\top \tanh(\mathbf{V}\mathbf{h}_{i,j})\big)}, \\
+        \mathbf{z}_i &= \sum_{k=1}^{K} a_{i,k}\mathbf{h}_{i,k}.
+    \end{aligned}
+    \label{eq:mil}
+    \end{equation}
+    \item \textbf{Backbone Comparison and Stabilization:} We compare an upgraded \textbf{4-Block CNN} (\texttt{32-64-128-256} channels, $256$-d features, $25$ epochs, backbone LR $10^{-3}$) against an ImageNet-pretrained \textbf{ResNet-18}~\cite{he2016resnet} ($512$-d features, $12$ epochs, backbone LR $10^{-4}$). In ResNet-18, only \texttt{layer4} is unfrozen while \texttt{conv1}, \texttt{bn1}, and \texttt{layer1}--\texttt{layer3} remain frozen with BatchNorm layers pinned to \texttt{.eval()} so running statistics do not drift. All \texttt{ReLU} modules use \texttt{inplace=False} for exact backward hooks. Both backbones use inverse-frequency class-weighted cross-entropy and per-bag augmentations (shared across all slices in a bag: $\pm 10^\circ$ rotation, $\pm 5\%$ translation, horizontal flip $p=0.5$, brightness and contrast jitter; no vertical flips).
+    \item \textbf{Compact 16-d Bottleneck Gated Fusion:} The pooled vector $\mathbf{z}_i$ passes through Dropout($0.4$)$\to$Linear($128,16$)$\to$ReLU to produce a compact scan embedding $\mathbf{e}_i \in \mathbb{R}^{16}$. Using cross-fitted out-of-half embeddings $\tilde{\mathbf{e}}_i$ and standardized clinical features $\mathbf{t}_i$, \texttt{GatedFusion16} projects both branches to $16$ dimensions ($\mathbf{u}_i, \mathbf{v}_i \in \mathbb{R}^{16}$, Dropout $0.4$) and computes a per-dimension gate $\mathbf{g}_i$:
+    \begin{equation}
+    \begin{aligned}
+        \mathbf{g}_i &= \sigma\big(\mathbf{W}_g [\mathbf{u}_i; \mathbf{v}_i] + \mathbf{b}_g\big), \\
+        \mathbf{h}^{\text{fus}}_i &= \mathbf{g}_i \odot \mathbf{u}_i + (1 - \mathbf{g}_i) \odot \mathbf{v}_i,
+    \end{aligned}
+    \label{eq:gate}
+    \end{equation}
+    where $\bar{g}_i = \frac{1}{16}\sum_{d=1}^{16} g_{i,d}$ measures the learned scan share.
+    \item \textbf{Out-of-Fold Late Probability Stacking:} As an alternative to feature gating, we fit a regularized class-balanced logistic meta-learner ($C=0.5$) on clipped $6$-d log-probabilities from the cross-fitted vision model $\mathbf{p}^{\text{scan}}_i$ and the inner group-CV tabular logistic regression model $\mathbf{p}^{\text{tab}}_i$:
+    \begin{equation}
+        \mathbf{x}^{\text{meta}}_i = \big[\log\max(\mathbf{p}^{\text{scan}}_i, 10^{-6}), \;\log\max(\mathbf{p}^{\text{tab}}_i, 10^{-6})\big].
+        \label{eq:stack}
+    \end{equation}
+\end{enumerate}
+
+\subsection{From-Scratch Grad-CAM and PBAR Audit}
+Without external explainability libraries, we register forward and full backward hooks on the final convolutional block (\texttt{blocks[-1][2]} for 4-Block CNN; \texttt{layer4} for ResNet-18) wrapped over bag logits in \texttt{float32}. Given feature maps $\mathbf{A}^{(k)} \in \mathbb{R}^{C\times H'\times W'}$ for slice $k$ and gradients $\mathbf{G}^{(k)} = \partial y_c / \partial \mathbf{A}^{(k)}$ for predicted class $c$, Grad-CAM~\cite{selvaraju2017gradcam} produces the normalized localization map $\mathbf{M}^{(k)}$:
+\begin{equation}
+\begin{aligned}
+    \alpha_m &= \frac{1}{H'W'}\sum_{u,v} G^{(k)}_{m,u,v}, \\
+    \mathbf{S}^{(k)} &= \operatorname{Up}\!\left(\operatorname{ReLU}\!\left(\sum_{m} \alpha_m \mathbf{A}^{(k)}_m\right)\right), \\
+    \mathbf{M}^{(k)} &= \frac{\mathbf{S}^{(k)}}{\max_{u,v} S^{(k)}_{u,v}}.
+\end{aligned}
+\label{eq:gradcam}
+\end{equation}
+To measure whether models attend to brain parenchyma or skull and background borders, we threshold pixels above $15\%$ of the $99$th-percentile slice intensity, fill holes, and erode the resulting foreground mask by $10\%$ of the image width to obtain interior mask $\Omega_{\text{in}}$ and outer border+background mask $\Omega_{\text{out}} = \Omega_{\text{in}}^c$. The PBAR score is:
+\begin{equation}
+    \text{PBAR} = \frac{\frac{1}{|\Omega_{\text{in}}|}\sum_{(u,v)\in \Omega_{\text{in}}} M^{(k)}_{u,v}}{\max\big(\frac{1}{|\Omega_{\text{out}}|}\sum_{(u,v)\in \Omega_{\text{out}}} M^{(k)}_{u,v},\; 10^{-6}\big)}.
+    \label{eq:pbar}
+\end{equation}
+Values above $1.0$ indicate stronger activation inside the brain interior than on the rim and background. Algorithm~\ref{alg:crossfit} summarizes the full dual-cohort training and evaluation pipeline.
+
+\begin{algorithm}[!t]
+\caption{Cross-Fitted Dual-Cohort Training and Fusion}
+\label{alg:crossfit}
+\begin{algorithmic}[1]
+\REQUIRE Cohort manifest $\mathcal{M}$ and 2.5D slice tensor $\mathbf{X}$
+\STATE Split $\mathcal{M}$ into 5 folds via \texttt{StratifiedGroupKFold} on subject ID
+\FOR{each fold $f \in \{0,\dots,4\}$ with train $\mathcal{D}_{\text{tr}}$, test $\mathcal{D}_{\text{te}}$}
+    \STATE Select $\mathcal{D}_{\text{eval}} \subseteq \mathcal{D}_{\text{te}}$ (one first-visit session per test subject)
+    \STATE Fit tabular baselines (\texttt{SimpleImputer}, \texttt{StandardScaler}, LR) on $\mathcal{D}_{\text{tr}}$; compute inner group-CV $\mathbf{p}^{\text{tab}}_{\text{oof}}$ on $\mathcal{D}_{\text{tr}}$
+    \STATE Partition $\mathcal{D}_{\text{tr}}$ into subject-disjoint halves $(\mathcal{H}_a, \mathcal{H}_b)$
+    \FOR{each backbone $b \in \{\text{4-Block CNN}, \text{ResNet-18}\}$}
+        \STATE Train $m_A \leftarrow \text{JointMIL}(b)$ on $\mathcal{H}_a$; $m_B \leftarrow \text{JointMIL}(b)$ on $\mathcal{H}_b$
+        \STATE Infer honest scan outputs on $\mathcal{H}_b$ via $m_A$ and on $\mathcal{H}_a$ via $m_B$
+        \STATE Average test scan predictions from $m_A$ and $m_B$ on $\mathcal{D}_{\text{eval}}$
+        \FOR{each clinical feature subset $S$}
+            \STATE Fit \texttt{GatedFusion16} on $\mathcal{H}_b$ (from $m_A$) and $\mathcal{H}_a$ (from $m_B$); average test probabilities and gate shares
+        \ENDFOR
+        \STATE Fit late stacking LR on $\log[\mathbf{p}^{\text{scan}}_{\text{oof}}, \mathbf{p}^{\text{tab}}_{\text{oof}}]$ (Eq.~\ref{eq:stack}); predict $\mathcal{D}_{\text{eval}}$
+        \STATE Run Grad-CAM (Eq.~\ref{eq:gradcam}) and PBAR (Eq.~\ref{eq:pbar}) via $m_A$ on $\mathcal{D}_{\text{eval}}$
+    \ENDFOR
+\ENDFOR
+\end{algorithmic}
+\end{algorithm}
+
+\section{Experimental Results}
+
+\subsection{Step 0: Quantifying Slice-Level Data Leakage}
+Table~\ref{tab:leakage} and Fig.~\ref{fig:leakage} summarize the Step 0 leakage experiment from Interim Run 3. With real labels, splitting randomly across 2D slices shares all $200$ patients between training and test sets, yielding $79.1\%$ test slice accuracy ($0.778$ macro-F1) versus $62.2\%$ ($0.534$ macro-F1) under a strict patient split (a $+16.9$ percentage-point inflation). When patient diagnoses are randomly shuffled prior to splitting, naive slice splitting still reaches $74.9\%$ accuracy ($0.753$ macro-F1, well above the $59.5\%$ majority-class slice baseline), while the fair patient split drops to $46.0\%$ ($0.390$ macro-F1). Because shuffled diagnoses carry zero medical signal, high accuracy under naive slice splitting comes purely from memorizing patient identity.
+
+\begin{table}[!t]
+\centering
+\caption{Step 0 Data Leakage Ablation (Interim Run 3, 200 OASIS-1 Patients)}
+\label{tab:leakage}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+Labels & Split & Shared & Train Acc & Test Acc & Test F1 \\
+\midrule
+Real & Naive slice & 200 & 0.814 & 0.791 & 0.778 \\
+Real & Patient split & 0 & 0.882 & 0.622 & 0.534 \\
+Shuffled & Naive slice & 200 & 0.774 & 0.749 & 0.753 \\
+Shuffled & Patient split & 0 & 0.803 & 0.460 & 0.390 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_A_leakage.png}
+\caption{Step 0 slice-level test accuracy from Interim Run 3. Sharing patients across train and test sets inflates accuracy on real labels ($0.79$ vs.\ $0.62$) and yields $0.75$ accuracy even with randomly shuffled diagnoses.}
+\label{fig:leakage}
+\end{figure}
+
+\subsection{Clinical Records Baselines}
+Table~\ref{tab:tabular} reports 3-class and binary (\texttt{CDR 0} vs.\ \texttt{CDR > 0}) tabular performance across all $235$ assessed OASIS-1 subjects. Background features alone give weak separation (3-class macro-F1 $0.384$; binary $0.595$). Brain size (\texttt{nWBV}, \texttt{eTIV}) reaches $0.510$ 3-class macro-F1 (Random Forest) and $0.700$ binary macro-F1 (Logistic Regression). Combining all three groups gives strong overall performance (Logistic Regression 3-class AUC $0.853$, macro-F1 $0.629$; binary AUC $0.901$, macro-F1 $0.823$). As Fig.~\ref{fig:tab_conf} shows, most errors occur in the intermediate \texttt{Very mild} ($\text{CDR}=0.5$) class (recall $0.29$ vs.\ $0.72$ for Non-demented and $0.57$ for Mild+), and permutation importance identifies \texttt{nWBV} as the strongest non-MMSE feature ($\approx 0.15$ macro-F1 drop when shuffled).
+
+\begin{table*}[!t]
+\centering
+\caption{Clinical Records Baselines ($N=235$ Assessed OASIS-1 Subjects, Mean Over 5-Fold CV)}
+\label{tab:tabular}
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}llcccccccc@{}}
+\toprule
+& & \multicolumn{4}{c}{\textbf{3-Class Staging (CDR 0 / 0.5 / 1+)}} & \multicolumn{4}{c}{\textbf{Binary Staging (CDR 0 vs.\ $>$0)}} \\
+\cmidrule(lr){3-6} \cmidrule(lr){7-10}
+Feature Group & Model & Acc & Bal.\ Acc & Macro-F1 & AUC & Acc & Bal.\ Acc & Macro-F1 & AUC \\
+\midrule
+(none) & Majority class & 0.574 & 0.333 & 0.243 & 0.500 & 0.574 & 0.500 & 0.365 & 0.500 \\
+\midrule
+Background & Logistic regression & 0.450 & 0.414 & 0.384 & 0.617 & 0.600 & 0.601 & 0.595 & 0.641 \\
+Background & Random forest & 0.374 & 0.361 & 0.331 & 0.550 & 0.526 & 0.524 & 0.518 & 0.568 \\
+Background & Gradient boosting & 0.395 & 0.380 & 0.351 & 0.564 & 0.565 & 0.568 & 0.558 & 0.599 \\
+\midrule
+Brain size & Logistic regression & 0.565 & 0.549 & 0.497 & 0.748 & 0.705 & 0.706 & 0.700 & 0.788 \\
+Brain size & Random forest & 0.564 & 0.549 & 0.510 & 0.728 & 0.691 & 0.699 & 0.688 & 0.742 \\
+Brain size & Gradient boosting & 0.546 & 0.525 & 0.491 & 0.714 & 0.674 & 0.686 & 0.670 & 0.748 \\
+\midrule
+Memory test (proxy) & Logistic regression & \textbf{0.734} & \textbf{0.695} & \textbf{0.663} & 0.842 & \textbf{0.834} & 0.821 & \textbf{0.825} & 0.883 \\
+Memory test (proxy) & Random forest & 0.691 & 0.662 & 0.633 & 0.819 & 0.826 & 0.815 & 0.817 & 0.880 \\
+Memory test (proxy) & Gradient boosting & 0.691 & 0.664 & 0.635 & 0.824 & 0.826 & 0.815 & 0.817 & 0.880 \\
+\midrule
+All three & Logistic regression & 0.698 & 0.650 & 0.629 & \textbf{0.853} & 0.828 & \textbf{0.824} & 0.823 & \textbf{0.901} \\
+All three & Random forest & 0.679 & 0.623 & 0.602 & 0.841 & 0.814 & 0.807 & 0.807 & \textbf{0.901} \\
+All three & Gradient boosting & 0.708 & 0.635 & 0.628 & 0.840 & 0.803 & 0.798 & 0.797 & 0.894 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_tabular_confusion_importance.png}
+\caption{Held-out 3-class confusion matrix and permutation importance for clinical records. \texttt{Very mild} dementia ($\text{CDR}=0.5$) accounts for most misclassifications (recall $0.29$), while \texttt{nWBV} drives non-MMSE feature importance.}
+\label{fig:tab_conf}
+\end{figure}
+
+\subsection{Phase I Interim Progression}
+Table~\ref{tab:interim} tracks our three Phase I runs on $200$ OASIS-1 patients. Across every run, \texttt{All three, no scans} (Step 6) held steady at $0.687 \pm 0.093$ macro-F1 ($74.5\%$ accuracy). Cross-fitting in Interim Run 3 eliminated training-patient over-trust ($53\%$--$58\%$ gate scan shares vs.\ $66\%$--$76\%$ in Interim Run 2), yet \texttt{Scans + all three} reached only $0.481 \pm 0.081$ macro-F1, leaving a $-0.21$ F1 fusion drag below Step 6.
+
+\begin{table}[!t]
+\centering
+\caption{Phase I Interim Progression (200 OASIS-1 Patients)}
+\label{tab:interim}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Metric & Run 1 (8 ep) & Run 2 (30 ep) & Run 3 (cross-fit) \\
+\midrule
+Step 0 Naive vs.\ Fair Acc & 64.5\% / 61.9\% & 76.8\% / 62.7\% & 79.1\% / 62.2\% \\
+Step 0 Shuffled Naive Acc & 48.8\% & 71.7\% & 74.9\% \\
+Step 1 Scans only (Acc) & $0.630 \pm 0.065$ & $0.625 \pm 0.061$ & $0.545 \pm 0.051$ \\
+Step 1 Scans only (F1) & $0.523 \pm 0.097$ & $0.440 \pm 0.096$ & $0.455 \pm 0.069$ \\
+Step 5 Scans+All3 (F1) & $0.547 \pm 0.120$ & $0.445 \pm 0.066$ & $0.481 \pm 0.081$ \\
+Step 6 No scans (F1) & $0.687 \pm 0.093$ & $0.687 \pm 0.093$ & $0.687 \pm 0.093$ \\
+Gate scan share (Steps 2--4) & 54\%--62\% & 66\%--76\% & 53\%--58\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Phase II Dual-Cohort Results and Key Comparisons}
+Tables~\ref{tab:oasis1} and~\ref{tab:oasis2} report the complete 5-fold patient-level evaluation for Phase II on full OASIS-1 ($235$ subjects) and OASIS-2 ($150$ subjects / $373$ sessions, evaluated at baseline first visit). Fig.~\ref{fig:run4_comp} plots the macro-F1 comparison across Steps 1--6, and Fig.~\ref{fig:attention} shows the learned slice attention weights.
+
+\subsubsection{CNN Fixes vs.\ Interim Run 3 (Indicative Progression)}
+Interim Run 3 used $128\times 128$ Kaggle JPEGs ($200$ subjects) while Phase II (OASIS-1) uses $224\times 224$ 2.5D WUSTL volumes ($235$ subjects), so comparing them is an indicative progression rather than a controlled 1:1 ablation. On OASIS-1, upgrading the 4-Block CNN to 2.5D joint MIL nudged scans-only macro-F1 from $0.455 \pm 0.069$ to $0.467 \pm 0.079$ (smaller than cross-fold variance), while producing clearer gains in ranking and sensitivity: AUC rose from $0.679$ to $0.764$, balanced accuracy from $0.472$ to $0.508$, and sensitivity from $0.568$ to $0.695$. Under Step 5 gated fusion, 4-Block CNN macro-F1 increased from $0.481$ to $0.618 \pm 0.075$. On raw-head OASIS-2, scans-only 4-Block CNN scored $0.354 \pm 0.056$ macro-F1 ($0.622$ AUC).
+
+\subsubsection{Pre-Trained ResNet-18 vs.\ Fixed 4-Block CNN}
+ResNet-18 gave no clear macro-F1 advantage over the from-scratch 4-Block CNN. On Step 1 (Scans only), ResNet-18 scored $0.443 \pm 0.060$ vs.\ $0.467 \pm 0.079$ on OASIS-1 ($-0.02$ F1, within one standard deviation across folds) and $0.375 \pm 0.074$ vs.\ $0.354 \pm 0.056$ on OASIS-2 ($+0.02$ F1, also within cross-fold variance). On Step 5 gated fusion, 4-Block CNN beat ResNet-18 on both cohorts ($0.618$ vs.\ $0.566$ on OASIS-1; $0.522$ vs.\ $0.503$ on OASIS-2). As Fig.~\ref{fig:attention} shows, ResNet-18 learned sharp slice-position weights peaking on central slices $10$--$15$ in OASIS-1 and upper slab slices $16$--$22$ in OASIS-2, whereas 4-Block CNN attention stayed nearly flat ($\approx 1.0\times$ equal weight). Even so, sharper slice weighting did not raise patient-level classification accuracy.
+
+\subsubsection{Curing Fusion Drag vs.\ Clinical Records Alone (Step 6)}
+The $16$-d bottleneck (\texttt{Dropout 0.4}) and out-of-fold late probability stacking cured almost all of the $-0.21$ fusion drag seen in Interim Run 3. Gate scan shares fell from $53\%$--$58\%$ to $40.4\%$--$42.7\%$ on OASIS-1 and $31.7\%$--$33.8\%$ on OASIS-2 in Step 5, keeping noisy scan features from overriding clinical inputs. On OASIS-1 (Table~\ref{tab:oasis1}), the primary Step 5 models (\texttt{4-Block CNN} gated at $0.618 \pm 0.075$ and \texttt{ResNet-18} late stacking at $0.621 \pm 0.041$) narrowed the deficit below \texttt{All three, no scans} ($0.656 \pm 0.081$) to roughly $-0.04$ F1, though Step 6 still won in $4$ of $5$ folds against ResNet-18 stacking. Our secondary ablation check, \texttt{4-Block CNN $\cdot$ Scans + all three (late stacking)}, scored even closer at $0.652 \pm 0.052$ macro-F1 ($0.694 \pm 0.032$ accuracy, $0.689 \pm 0.043$ balanced accuracy), trailing Step 6 by only $0.004$ F1 while Step 6 remained ahead in $3$ of $5$ folds; we mark this row as \texttt{5 (check)} because the primary comparison table pairs ResNet-18 with late stacking and compares both backbones under gated fusion. On OASIS-2 (Table~\ref{tab:oasis2}), \texttt{ResNet-18} late stacking ($0.567 \pm 0.116$) nudged ahead of Step 6 ($0.555 \pm 0.120$, $+0.01$ F1, not consistent across folds), while \texttt{4-Block CNN} late stacking scored $0.540 \pm 0.123$ ($3$ of $5$ folds won by Step 6). Across both cohorts, structural MRI still adds no consistent gain over clinical records alone, and Steps 4--6 rely heavily on the MMSE label proxy (\texttt{Memory test only, no scans} reaches $0.662$ on OASIS-1 and $0.581$ on OASIS-2).
+
+\begin{table*}[!t]
+\centering
+\caption{Phase II Results on Full OASIS-1 ($N=235$ Assessed MR1 Subjects, 5-Fold \texttt{StratifiedGroupKFold}, Mean $\pm$ SD)}
+\label{tab:oasis1}
+\footnotesize
+\setlength{\tabcolsep}{6pt}
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+Step & Model & Acc & Macro-F1 & Bal.\ Acc & AUC & Gate \% \\
+\midrule
+1 & 4-Block CNN $\cdot$ Scans only & $0.574 \pm 0.040$ & $0.467 \pm 0.079$ & $0.508 \pm 0.122$ & $0.764 \pm 0.058$ & --- \\
+1 & ResNet-18 $\cdot$ Scans only & $0.591 \pm 0.055$ & $0.443 \pm 0.060$ & $0.464 \pm 0.083$ & $0.773 \pm 0.063$ & --- \\
+\midrule
+2 & ResNet-18 $\cdot$ Scans + background & $0.570 \pm 0.137$ & $0.508 \pm 0.151$ & $0.547 \pm 0.151$ & $0.765 \pm 0.071$ & 59.4 \\
+3 & ResNet-18 $\cdot$ Scans + brain size & $0.562 \pm 0.097$ & $0.488 \pm 0.087$ & $0.536 \pm 0.096$ & $0.766 \pm 0.071$ & 56.8 \\
+4 & ResNet-18 $\cdot$ Scans + memory test & $0.672 \pm 0.061$ & $0.632 \pm 0.054$ & $0.667 \pm 0.050$ & $0.835 \pm 0.043$ & 48.5 \\
+\midrule
+5 & 4-Block CNN $\cdot$ Scans + all three (gated) & $0.672 \pm 0.051$ & $0.618 \pm 0.075$ & $0.642 \pm 0.076$ & $0.834 \pm 0.056$ & 40.4 \\
+5 & ResNet-18 $\cdot$ Scans + all three (gated) & $0.621 \pm 0.082$ & $0.566 \pm 0.073$ & $0.592 \pm 0.072$ & $0.825 \pm 0.050$ & 42.7 \\
+5 & ResNet-18 $\cdot$ Scans + all three (late stacking) & $0.668 \pm 0.039$ & $0.621 \pm 0.041$ & $0.668 \pm 0.021$ & $0.842 \pm 0.031$ & --- \\
+5 (check) & 4-Block CNN $\cdot$ Scans + all three (late stacking) & $0.694 \pm 0.032$ & $0.652 \pm 0.052$ & $0.689 \pm 0.043$ & $0.854 \pm 0.040$ & --- \\
+\midrule
+6 & All three, no scans (LR) & \textbf{$0.715 \pm 0.061$} & \textbf{$0.656 \pm 0.081$} & $0.683 \pm 0.074$ & \textbf{$0.858 \pm 0.050$} & --- \\
+\midrule
+Ref & Background only, no scans & $0.413 \pm 0.080$ & $0.349 \pm 0.047$ & $0.378 \pm 0.058$ & $0.608 \pm 0.064$ & --- \\
+Ref & Brain size only, no scans & $0.596 \pm 0.092$ & $0.539 \pm 0.085$ & $0.600 \pm 0.083$ & $0.765 \pm 0.083$ & --- \\
+Ref & Memory test only, no scans & $0.740 \pm 0.104$ & $0.662 \pm 0.120$ & $0.692 \pm 0.099$ & $0.840 \pm 0.055$ & --- \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table*}[!t]
+\centering
+\caption{Phase II Results on Longitudinal OASIS-2 ($N=150$ Subjects / $373$ Sessions, First-Visit Evaluation, Mean $\pm$ SD)}
+\label{tab:oasis2}
+\footnotesize
+\setlength{\tabcolsep}{6pt}
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+Step & Model & Acc & Macro-F1 & Bal.\ Acc & AUC & Gate \% \\
+\midrule
+1 & 4-Block CNN $\cdot$ Scans only & $0.535 \pm 0.082$ & $0.354 \pm 0.056$ & $0.396 \pm 0.059$ & $0.622 \pm 0.067$ & --- \\
+1 & ResNet-18 $\cdot$ Scans only & $0.579 \pm 0.043$ & $0.375 \pm 0.074$ & $0.394 \pm 0.087$ & $0.623 \pm 0.118$ & --- \\
+\midrule
+2 & ResNet-18 $\cdot$ Scans + background & $0.459 \pm 0.091$ & $0.353 \pm 0.128$ & $0.330 \pm 0.149$ & $0.568 \pm 0.049$ & 48.5 \\
+3 & ResNet-18 $\cdot$ Scans + brain size & $0.486 \pm 0.065$ & $0.394 \pm 0.071$ & $0.465 \pm 0.132$ & $0.680 \pm 0.111$ & 46.6 \\
+4 & ResNet-18 $\cdot$ Scans + memory test & $0.686 \pm 0.110$ & $0.550 \pm 0.088$ & $0.585 \pm 0.122$ & $0.799 \pm 0.082$ & 42.6 \\
+\midrule
+5 & 4-Block CNN $\cdot$ Scans + all three (gated) & $0.628 \pm 0.099$ & $0.522 \pm 0.139$ & $0.574 \pm 0.194$ & $0.812 \pm 0.078$ & 31.7 \\
+5 & ResNet-18 $\cdot$ Scans + all three (gated) & $0.634 \pm 0.101$ & $0.503 \pm 0.149$ & $0.547 \pm 0.209$ & $0.793 \pm 0.085$ & 33.8 \\
+5 & ResNet-18 $\cdot$ Scans + all three (late stacking) & $0.688 \pm 0.078$ & \textbf{$0.567 \pm 0.116$} & $0.592 \pm 0.125$ & $0.823 \pm 0.071$ & --- \\
+5 (check) & 4-Block CNN $\cdot$ Scans + all three (late stacking) & $0.674 \pm 0.093$ & $0.540 \pm 0.123$ & $0.568 \pm 0.126$ & $0.827 \pm 0.062$ & --- \\
+\midrule
+6 & All three, no scans (LR) & \textbf{$0.692 \pm 0.096$} & $0.555 \pm 0.120$ & \textbf{$0.619 \pm 0.168$} & \textbf{$0.831 \pm 0.086$} & --- \\
+\midrule
+Ref & Background only, no scans & $0.488 \pm 0.092$ & $0.381 \pm 0.110$ & $0.362 \pm 0.125$ & $0.584 \pm 0.076$ & --- \\
+Ref & Brain size only, no scans & $0.466 \pm 0.099$ & $0.365 \pm 0.064$ & $0.471 \pm 0.104$ & $0.676 \pm 0.086$ & --- \\
+Ref & Memory test only, no scans & $0.694 \pm 0.074$ & $0.581 \pm 0.118$ & $0.613 \pm 0.152$ & $0.806 \pm 0.116$ & --- \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[!t]
+\centering
+\subfloat[OASIS-1 (235 subjects).]{\includegraphics[width=0.46\textwidth]{figures/fig_final_comparison_oasis1.png}%
+\label{fig:comp_o1}}
+\hfil
+\subfloat[OASIS-2 (150 subjects, baseline evaluation).]{\includegraphics[width=0.46\textwidth]{figures/fig_final_comparison_oasis2.png}%
+\label{fig:comp_o2}}
+\caption{Phase II macro-F1 comparison across Steps 1--6 (5-fold mean $\pm$ SD). Grey bars mark scans-only baselines, blue bars show gated fusion, red marks the MMSE upper-limit test, purple shows ResNet-18 late probability stacking, green shows clinical records without scans, and hatched bars indicate 4-Block CNN models. Compact $16$-d gating and late stacking remove the $-0.21$ fusion drag from Phase I, yet neither outperforms \texttt{All three, no scans} beyond cross-fold variance.}
+\label{fig:run4_comp}
+\end{figure*}
+
+\begin{figure*}[!t]
+\centering
+\subfloat[OASIS-1 slice attention weights.]{\includegraphics[width=0.46\textwidth]{figures/fig_attention_oasis1.png}%
+\label{fig:att_o1}}
+\hfil
+\subfloat[OASIS-2 slice attention weights.]{\includegraphics[width=0.46\textwidth]{figures/fig_attention_oasis2.png}%
+\label{fig:att_o2}}
+\caption{Held-out slice attention weights ($\times K_{\text{slices}}$) learned by Joint Attention MIL. ResNet-18 concentrates weight on central ventricular slices (OASIS-1) and upper slab slices (OASIS-2), whereas the 4-Block CNN remains nearly uniform across the slab.}
+\label{fig:attention}
+\end{figure*}
+
+\section{Interpretability and Spatial Focus Audit}
+
+Table~\ref{tab:pbar} summarizes the PBAR spatial focus audit across Interim Run 3 and both Phase II cohorts, and Fig.~\ref{fig:gradcam} shows representative Grad-CAM overlays. Because slices with near-zero border activation inflate mean PBAR ($7.566$ for OASIS-1 CNN and $24.846$ for OASIS-1 ResNet-18), median PBAR and the share of slices with $\text{PBAR}>1$ are the reliable metrics.
+
+\begin{table}[!t]
+\centering
+\caption{Grad-CAM Spatial Focus Audit (PBAR Interior vs.\ Border)}
+\label{tab:pbar}
+\footnotesize
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{@{}llccc@{}}
+\toprule
+Phase / Cohort & Model & Median & Mean & Share $>1$ \\
+\midrule
+Phase I (Run 3) & Naive slice split CNN & 1.269 & 1.819 & 0.618 \\
+Phase I (Run 3) & Patient split CNN & 1.175 & 1.437 & 0.577 \\
+\midrule
+Phase II (OASIS-1) & 4-Block CNN (2.5D MIL) & \textbf{2.586} & 7.566 & \textbf{0.897} \\
+Phase II (OASIS-1) & ResNet-18 (2.5D MIL) & 1.756 & 24.846 & 0.749 \\
+\midrule
+Phase II (OASIS-2) & 4-Block CNN (2.5D MIL) & 1.026 & 1.207 & 0.519 \\
+Phase II (OASIS-2) & ResNet-18 (2.5D MIL) & \textbf{1.720} & 3.183 & \textbf{0.791} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[!t]
+\centering
+\subfloat[OASIS-1 (skull-stripped \texttt{T88\_111}).]{\includegraphics[width=0.49\textwidth]{figures/fig_gradcam_oasis1.png}%
+\label{fig:gc_o1}}
+\hfil
+\subfloat[OASIS-2 (raw native-space T1w with skull).]{\includegraphics[width=0.49\textwidth]{figures/fig_gradcam_oasis2.png}%
+\label{fig:gc_o2}}
+\caption{From-scratch Grad-CAM overlays and interior masks (green contour) for held-out Fold 0 test subjects. (a) On skull-stripped OASIS-1, the 4-Block CNN highlights ventricles, insula, and cortical folds ($2.586$ median PBAR), while ResNet-18 produces coarser maps. (b) On raw-head OASIS-2, the 4-Block CNN often locks onto the bright skull/scalp border ($1.026$ median PBAR), whereas ResNet-18 keeps interior focus ($1.720$ median PBAR) with coarse maps reaching the rim.}
+\label{fig:gradcam}
+\end{figure*}
+
+Preprocessing separates the two cohorts cleanly. On skull-stripped OASIS-1, 2.5D joint MIL raised 4-Block CNN median PBAR from $1.175$ (Interim Run 3) to $2.586$ ($89.7\%$ of slices $>1$), placing heat over the lateral ventricles, insula, and cortex (Fig.~\ref{fig:gradcam}(a)). Because skull-stripped images lack scalp tissue, the eroded outer zone represents cortical rim and black background, making $\text{PBAR}>1$ easier to exceed. On raw-head OASIS-2, 4-Block CNN median PBAR drops to $1.026$ ($51.9\% > 1$), and Fig.~\ref{fig:gradcam}(b) shows its shallow filters frequently locking onto the bright skull and scalp edge. ResNet-18 avoids skull-rim capture better on OASIS-2 (median PBAR $1.720$, $79.1\% > 1$), though its coarse $7\times 7$ feature map still spills toward the outer boundary.
+
+\section{Discussion, Limitations, and Conclusion}
+
+Taken together, our experiments show that image preprocessing governs anatomical grounding more strongly than network architecture. Removing the skull in OASIS-1 allowed the lightweight 4-Block CNN to place interior heat on $89.7\%$ of slices ($\text{PBAR}>1$), while raw skull boundaries in OASIS-2 pulled the same architecture down to $51.9\%$ despite identical 2.5D MIL training. At the same time, ImageNet pre-training did not break the small-sample ceiling of structural MRI: with only $188$ training subjects per fold in OASIS-1 ($120$ in OASIS-2) and 2.5D grayscale slabs, fine-tuning ResNet-18 gave no macro-F1 improvement over the 4-Block CNN ($0.443$ vs.\ $0.467$ on OASIS-1; $0.375$ vs.\ $0.354$ on OASIS-2) and yielded coarser Grad-CAM maps. ResNet-18 did learn sharper slice-level attention curves, yet those weights did not yield better patient diagnoses.
+
+Our fusion experiments also show why multimodal benchmarking needs careful regularization and out-of-fold calibration. Moving from a $64$-d gate in Phase I to a $16$-d bottleneck gate with $0.4$ dropout and out-of-fold log-probability stacking removed the $-0.21$ fusion drag from Interim Run 3. Even after removing that drag, MRI features still added no reliable macro-F1 benefit over clinical records alone ($0.656$ on OASIS-1; $0.555$ on OASIS-2).
+
+Several limitations temper these conclusions. First, \texttt{MMSE} (included in Steps 4--6) shares cognitive domains directly with CDR scoring, making it a strong upper bound rather than an independent imaging alternative; without \texttt{MMSE}, volumetric records (\texttt{nWBV}, \texttt{eTIV}) reach $0.539$ macro-F1 on OASIS-1 and $0.365$ on OASIS-2, leaving room where MRI could add value when cognitive testing is unavailable. Second, OASIS-2 contains only $13$ Mild+ patients at baseline, causing wide cross-fold variance ($\text{SD}\approx 0.12$--$0.15$) and requiring NaN-safe AUC aggregation if a test fold lacks a class (though zero folds produced NaN AUC in Phase II). Third, our pipeline processes $24$ central axial slices rather than full 3D hippocampal volumes, which may miss fine medial temporal lobe atrophy.
+
+Under strict patient-level splits free of slice leakage and age confounds, routine clinical records remain stronger and far less costly than 2.5D structural MRI models for three-class CDR staging on OASIS-1 and OASIS-2. Future multimodal work will likely gain more from 3D skull-stripped hippocampal modeling on MMSE-free baselines than from deeper 2D ImageNet backbones.
+
+\section*{Acknowledgments}
+The authors thank the faculty and teaching staff of CS/CE 351/363 Artificial Intelligence at Habib University for guidance, and the OASIS team~\cite{marcus2007oasis,marcus2010oasis2} for making the OASIS-1 and OASIS-2 neuroimaging datasets publicly available.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}
